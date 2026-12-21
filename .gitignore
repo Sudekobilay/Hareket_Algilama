@@ -1,0 +1,21 @@
+# Python-generated files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Frontend dependencies and build output
+webapp/frontend/node_modules/
+webapp/frontend/dist/
+
+# Temporary and local user data
+tmp*/
+recordings/*
+screenshots/*
+webapp/backend/storage/uploads/*
+webapp/backend/storage/*.tmp
+
+# Local environment files
+.env
+.env.*
+!.env.example
