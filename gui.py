@@ -14,7 +14,7 @@ from src.cdnet_experiment_ui import CdnetExperimentPanel
 class SecurityCameraApp:
     def __init__(self, root):
         self.root = root
-        root.title("Sudenaz | Frame Differencing Hareket Algılama")
+        root.title("Hareket Algılayan Güvenlik Kamerası | Sudenaz")
         root.geometry("1180x850")
         root.minsize(920, 700)
         self.camera = CameraStream()
@@ -45,7 +45,8 @@ class SecurityCameraApp:
 
         outer = ttk.Frame(live_tab, padding=14)
         outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="Frame Differencing — Hareket Algılama", font=("Segoe UI", 17, "bold")).pack(anchor="w")
+        ttk.Label(outer, text="Hareket Algılayan Güvenlik Kamerası", font=("Segoe UI", 17, "bold")).pack(anchor="w")
+        ttk.Label(outer, text="Frame Differencing ile gerçek zamanlı hareket algılama").pack(anchor="w", pady=(2, 0))
         ttk.Label(outer, text="Gri ton → Gaussian Blur → absdiff → threshold → morfoloji → contours").pack(anchor="w", pady=(2, 10))
         grid = ttk.Frame(outer)
         grid.pack(fill="both", expand=True)
@@ -128,7 +129,7 @@ class SecurityCameraApp:
         self.threshold_info.set(f"Yöntem: {self.threshold_method.get()} | Kullanılan eşik: —")
 
     def choose_video(self):
-        path = filedialog.askopenfilename(title="Video dosyası seç", filetypes=[("Video", "*.mp4 *.avi *.mov *.mkv"), ("Tüm dosyalar", "*.*")])
+        path = filedialog.askopenfilename(title="Video dosyası seç", filetypes=[("Video", "*.mp4 *.avi *.mov *.mkv *.webm"), ("Tüm dosyalar", "*.*")])
         if path: self.start(path, path)
 
     def start(self, source, label):
@@ -243,3 +244,4 @@ class SecurityCameraApp:
             self.cdnet_panel.shutdown()
         self.stop()
         self.root.destroy()
+

@@ -1,4 +1,7 @@
-# Sudenaz — Frame Differencing Hareket Algılama
+# Hareket Algılayan Güvenlik Kamerası
+
+**Alt başlık:** Frame Differencing ile gerçek zamanlı hareket algılama  
+**Proje sahibi:** Sudenaz
 
 Bu depo, frame differencing tabanlı hareket algılama uygulamasını, CDnet 2014 değerlendiricisini ve isteğe bağlı web arayüzünü içerir. Proje `Ortak_Sablon` veya başka bir yerel klasöre bağlı değildir.
 
@@ -34,7 +37,7 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-Kamera yoksa uygulamadaki video açma seçeneğiyle `test_videolari/` içindeki WebM örneklerinden birini seçin. Kendi videolarınızı Git’e eklemeden `recordings/` altında tutabilirsiniz.
+Kamera yoksa uygulamadaki video açma seçeneğiyle `test_videolari/` içindeki WebM örneklerinden birini seçin. Masaüstü arayüzü hareketli bölge kutuları ve kısa süreli bölge numaraları gösterir; numaralar kişi tanıma veya kalıcı nesne kimliği değildir. Kendi videolarınızı Git’e eklemeden `recordings/` altında tutabilirsiniz.
 
 ## Web uygulamasını çalıştırma
 
@@ -65,6 +68,8 @@ npm run dev
 
 Linux/macOS'ta da aynı npm komutları kullanılır. Uygulama <http://127.0.0.1:5173> adresinde açılır. Backend farklı bir adresteyse PowerShell'de `$env:VITE_API_BASE="http://127.0.0.1:8000"`, Linux/macOS'ta `export VITE_API_BASE="http://127.0.0.1:8000"` ayarlayıp frontend'i başlatın. Üretim derlemesi için `npm run build` çalıştırın.
 
+Canlı Kamera sayfası tarayıcı kamera izniyle çalışır. Hareket algılanınca yerel olay listesi oluşur; “Bildirim izni ver” ile tarayıcı bildirimi açılabilir. Tespit karesi indirilebilir ve “Video kaydını başlat / Kaydı bitir” ile WebM kayıt tarayıcıda oluşturulup indirilebilir. Olay metaverisi tarayıcının `localStorage` alanındadır; kamera görüntüsü sunucuya arşiv olarak kaydedilmez. API ve web sunucusu varsayılan olarak yalnızca `127.0.0.1` üzerinde dinler; kimlik doğrulamalı uzaktan izleme sistemi değildir.
+
 ## CDnet 2014 veri seti
 
 Depoda CDnet 2014'ün bu projede kullanılan yedi sekanslık alt kümesi bulunur: `backdoor`, `fountain02`, `highway`, `office`, `streetCornerAtNight`, `turnpike_0_5fps` ve `winterStreet` (yaklaşık 230 MB). Görüntüler Git LFS ile saklanır. Klonlamadan önce Git LFS kurulu olmalıdır; LFS kullanılamıyorsa clone, görüntülerin yerine pointer dosyaları getirebilir.
@@ -85,11 +90,11 @@ python evaluate_cdnet.py --validate-only
 python evaluate_cdnet.py --sequence office
 ```
 
-`--validate-only` veri/GT/ROI yapısını kontrol eder. `--sequence office` Sabit ve Otsu yöntemlerini çalıştırır ve sonuçları `experiments/cdnet_offline_results.csv` dosyasına yazar. Tüm uygun sekansları çalıştırmak için `--sequence` seçeneğini vermeyin. Algoritma seçenekleri için `python evaluate_cdnet.py --help` kullanın. Değerlendirme sonuç CSV'sine yeni satırlar ekleyebilir; mevcut CSV kayıtlarının korunması isteniyorsa bu komutu çalıştırmadan önce dosyaları yedekleyin.
+`--validate-only` veri/GT/ROI yapısını kontrol eder. `--sequence office` Sabit ve Otsu yöntemlerini çalıştırır ve sonuçları `experiments/cdnet_offline_results.csv` dosyasına yazar. Tüm uygun sekansları çalıştırmak için `--sequence` seçeneğini vermeyin. Algoritma seçenekleri için `python evaluate_cdnet.py --help` kullanın. Değerlendirme komutu çıktı CSV'sine yeni satırlar ekler; mevcut final sonuç dosyası ayrı ve salt okunur tutulur. Web performans sayfası `cdnet_final_results.csv` ile `cdnet_highway_results.csv` dosyalarını birleştirip yedi sekansın macro ortalamasını hesaplar.
 
 ## Testler
 
-Python testleri depo kökünde `python -m unittest discover -s tests` ile çalıştırılır. Web API testleri için backend bağımlılıkları kurulu ve depo kökü Python yolunda olmalıdır; depo kökünden `python -m unittest discover -s webapp/backend/tests` komutunu kullanın. Test komutlarını çalıştırmak uygulama/veri dosyalarını değiştirebilir; yalnızca gerektiğinde çalıştırın.
+Python ve API test bağımlılıkları: `python -m pip install -r requirements-test.txt`. Depo kökünden `python -m pytest tests/test_cdnet_evaluator.py tests/test_frame_differencing.py webapp/backend/tests/test_api.py -q` ile çalıştırın. Frontend tip kontrolü ve üretim derlemesi için `cd webapp/frontend` ardından `npm run build` kullanın. Testler sentetik kareler ve geçici dosyalarla çalışır; fiziksel webcam testi ayrıca gerçek cihaz/kamera izni gerektirir.
 
 ## Dosya ve veri notları
 

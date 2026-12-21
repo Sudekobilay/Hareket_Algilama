@@ -36,6 +36,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 WEB_CDNET_CSV = STORAGE_DIR / "cdnet_web_results.csv"
 CDNET_ROOT = PROJECT_ROOT.parent / "CDnet2014" / "Sudenaz"
 FINAL_RESULTS_CSV = PROJECT_ROOT / "experiments" / "cdnet_final_results.csv"
+SUPPLEMENT_RESULTS_CSV = PROJECT_ROOT / "experiments" / "cdnet_highway_results.csv"
 LIVE_RESULTS_CSV = PROJECT_ROOT / "experiments" / "deney_kayitlari.csv"
 FINAL_SEQUENCES = (
     "office",
@@ -44,6 +45,7 @@ FINAL_SEQUENCES = (
     "fountain02",
     "turnpike_0_5fps",
     "backdoor",
+    "highway",
 )
 METHODS = ("Sabit Threshold", "Otsu Threshold")
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
@@ -60,7 +62,7 @@ CSV_FIELDS = [
     "algorithm_fps", "pipeline_fps", "max_processing_ms", "elapsed_seconds",
 ]
 
-app = FastAPI(title="Sudenaz | Frame Differencing API", version="1.0.0")
+app = FastAPI(title="Hareket Algılayan Güvenlik Kamerası API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -107,6 +109,15 @@ def _jpeg_b64(image: np.ndarray, quality: int = 78) -> str:
     if not ok:
         raise ValueError("Goruntu JPEG'e donusturulemedi.")
     return base64.b64encode(encoded).decode("ascii")
+
+
+def _is_near_black_frame(frame: np.ndarray) -> bool:
+    """Identify empty end cards so they do not replace a useful video preview."""
+    return frame.size > 0 and float(frame.mean()) <= 2.0
+
+
+def _should_update_video_preview(is_near_black: bool, has_non_black_preview: bool) -> bool:
+    return not is_near_black or not has_non_black_preview
 
 
 def _read_csv(path: Path) -> list[dict[str, str]]:
@@ -181,7 +192,7 @@ def _process_frame(detector: FrameDifferencer, frame: np.ndarray, config: dict[s
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {"status": "ok", "service": "Sudenaz Frame Differencing", "timestamp": datetime.now(timezone.utc).isoformat()}
+    return {"status": "ok", "service": "Hareket Algılayan Güvenlik Kamerası", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
 @app.get("/api/config")
@@ -304,6 +315,7 @@ def _run_video(job_id: str) -> None:
     frame_number = 0
     detections_total = 0
     processing_total_ms = 0.0
+    has_non_black_preview = False
     preview_step = max(1, math.ceil(max(total, 1) / 240))
     try:
         while not cancel_event.is_set():
@@ -325,11 +337,16 @@ def _run_video(job_id: str) -> None:
                 "message": "Video analiz ediliyor.",
             }
             if frame_number % preview_step == 0 or frame_number == total:
-                changes["preview_id"] = job["preview_id"] + 1
-                changes["preview"] = {
-                    "original": _jpeg_b64(frame), "mask": _jpeg_b64(mask),
-                    "annotated": _jpeg_b64(annotated),
-                }
+                is_near_black = _is_near_black_frame(frame)
+                update_preview = _should_update_video_preview(is_near_black, has_non_black_preview)
+                if not is_near_black:
+                    has_non_black_preview = True
+                if update_preview:
+                    changes["preview_id"] = job["preview_id"] + 1
+                    changes["preview"] = {
+                        "original": _jpeg_b64(frame), "mask": _jpeg_b64(mask),
+                        "annotated": _jpeg_b64(annotated),
+                    }
             _set_job(job_id, **changes)
         capture.release()
         with state_lock:
@@ -574,7 +591,25 @@ def get_experiment(job_id: str, after_preview_id: int | None = None) -> dict[str
 
 @app.get("/api/results")
 def get_results(include_legacy: bool = False) -> dict[str, Any]:
-    final = _read_csv(FINAL_RESULTS_CSV)
+    original_final = _read_csv(FINAL_RESULTS_CSV)
+    highway_rows = _read_csv(SUPPLEMENT_RESULTS_CSV)
+    final = [row for row in original_final if row.get("sequence") != "MACRO_AVERAGE"]
+    final.extend(row for row in highway_rows if row.get("sequence") != "MACRO_AVERAGE")
+    previous_macros = {row.get("algorithm"): row for row in original_final if row.get("sequence") == "MACRO_AVERAGE"}
+    for method in METHODS:
+        numeric_rows = []
+        for row in final:
+            if row.get("algorithm") != method:
+                continue
+            numeric = dict(row)
+            for key in ("precision", "recall", "f1", "iou", "fpr", "fnr", "pwc_percent", "fpr_s"):
+                value = row.get(key)
+                numeric[key] = float(value) if value not in (None, "") else None
+            numeric_rows.append(numeric)
+        averaged = macro_average(numeric_rows)
+        macro = dict(previous_macros.get(method, {}))
+        macro.update({key: "" if value is None else str(value) for key, value in averaged.items()})
+        final.append(macro)
     web_results = _read_csv(WEB_CDNET_CSV)
     live = _read_csv(LIVE_RESULTS_CSV)
     response: dict[str, Any] = {
@@ -583,6 +618,7 @@ def get_results(include_legacy: bool = False) -> dict[str, Any]:
         "live_measurements": live,
         "sources": {
             "final_results": FINAL_RESULTS_CSV.name,
+            "supplemental_results": SUPPLEMENT_RESULTS_CSV.name,
             "web_experiments": WEB_CDNET_CSV.name,
             "live_measurements": LIVE_RESULTS_CSV.name,
         },
@@ -598,7 +634,7 @@ def get_report() -> dict[str, Any]:
     report_path = PROJECT_ROOT / "report" / "rapor.md"
     readme_path = PROJECT_ROOT / "README.md"
     return {
-        "title": "Frame Differencing ile Hareket Algılama",
+        "title": "Hareket Algılayan Güvenlik Kamerası",
         "methodology": report_path.read_text(encoding="utf-8") if report_path.exists() else "Rapor dosyasi bulunamadi.",
         "readme": readme_path.read_text(encoding="utf-8") if readme_path.exists() else "README bulunamadi.",
         "sources": [
@@ -615,7 +651,7 @@ def get_report() -> dict[str, Any]:
 @app.get("/api/report/pdf")
 def download_report_pdf() -> Response:
     from app.report_pdf import build_report_pdf
-    pdf = build_report_pdf(PROJECT_ROOT, FINAL_RESULTS_CSV, CDNET_ROOT)
+    pdf = build_report_pdf(PROJECT_ROOT, FINAL_RESULTS_CSV, CDNET_ROOT, SUPPLEMENT_RESULTS_CSV)
     return Response(content=pdf, media_type="application/pdf", headers={
         "Content-Disposition": 'attachment; filename="sudenaz_ieee_rapor.pdf"',
     })

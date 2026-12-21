@@ -1,8 +1,10 @@
-# Frame Differencing ile Hareket Algılama
+# Hareket Algılayan Güvenlik Kamerası
+
+**Alt başlık:** Frame Differencing ile gerçek zamanlı hareket algılama
 
 **Ders:** Görüntü İşleme  
 **Öğrenci:** Sudenaz  
-**Durum:** CDnet2014/Sudenaz altı final sekans için gerçek değerlendirme sonuçları mevcut; canlı kamera doğrulaması ayrı kontrol gerektirir.
+**Durum:** Yedi CDnet sekansı iki eşikleme yöntemiyle değerlendirildi. Canlı tarayıcı kamerası için gerçek cihaz doğrulaması ayrıca sunum öncesinde yapılmalıdır.
 
 ## 1. Amaç
 
@@ -30,7 +32,7 @@ Uygulama: `src/frame_differencing.py`.
 | Gaussian kernel | 21 | 1–51 | Gürültü azaltma; tek sayıya yuvarlanır |
 | Minimum contour alanı | 600 px² | 50–10000 | Küçük bölgeleri eleme |
 
-## 5. Deney planı ve boş sonuç tablosu
+## 5. Canlı deney planı ve kayıt durumu
 
 Her seferinde bir parametreyi değiştirin; aynı video/sahne, çözünürlük ve hareketi koruyun. Ekrandaki **Ölçümü CSV'ye kaydet** düğmesiyle FPS, işlem süresi ve tespit sayısını saklayın; not alanına ışık ve hareket türünü yazın. Plan: threshold için 15/25/40; blur için 7/15/25; minimum alan için 300/600/1200; aydınlık/loş/arkadan ışık; yavaş/yatay/hızlı hareket.
 
@@ -43,7 +45,7 @@ Her seferinde bir parametreyi değiştirin; aynı video/sahne, çözünürlük v
 | Hareket türleri | — |
 | Genel sonuç | Gerçek deneylerden sonra doldurulacak |
 
-CSV: `experiments/deney_kayitlari.csv` (başlangıçta başlık satırı dışında kayıt yoktur).
+CSV: `experiments/deney_kayitlari.csv` şu an yalnızca başlık içeriyor; bu nedenle fiziksel webcam üzerinde ölçüm kaydı henüz raporlanmıyor. CDnet sonuçları ayrı dosyalardadır.
 
 ## 6. Avantajlar ve sınırlılıklar
 
@@ -51,10 +53,12 @@ CSV: `experiments/deney_kayitlari.csv` (başlangıçta başlık satırı dışı
 
 ## 7. Sonuç
 
-Mevcut `experiments/cdnet_final_results.csv` dosyası, altı final sekans için Sabit Threshold ve Otsu Threshold sonuçlarını içerir. Macro average değerleri:
+İlk altı sekansın orijinal kayıtları `experiments/cdnet_final_results.csv` dosyasında korunmuştur. `highway` ölçümü ayrı `experiments/cdnet_highway_results.csv` dosyasındadır. Yedi sekans birlikte değerlendirildiğinde macro average değerleri:
 
-- Sabit Threshold: Precision 0.6021, Recall 0.3410, F1 0.3393, IoU 0.2197.
-- Otsu Threshold: Precision 0.0939, Recall 0.6853, F1 0.1402, IoU 0.0851.
+- Sabit Threshold: Precision 0.6240, Recall 0.3305, F1 0.3473, IoU 0.2235.
+- Otsu Threshold: Precision 0.1110, Recall 0.6695, F1 0.1646, IoU 0.0993.
+
+`highway` sekansında Sabit Threshold F1 0.3953, Otsu Threshold F1 0.3109 üretmiştir. Sabit eşik bu yedi sekansın macro F1 ve IoU değerlerinde daha yüksektir; Otsu recall değerini artırırken daha fazla yanlış pozitif üretir. Sonuçlar yalnızca belirtilen veri alt kümesi ve varsayılan parametrelerle ilgilidir.
 
 Bu değerler gerçek evaluator çıktılarıdır; canlı kamera performansı veya gerçek kamera doğrulaması olarak yorumlanmamalıdır.
 
@@ -77,4 +81,8 @@ Kullanıcı arayüzündeki 0–100 değeri eşik olarak doğrudan uygulanır: e�
 
 OpenCV Otsu, her karenin fark görüntüsü histogramından ikili sınıfları ayıran eşiği otomatik seçer (`THRESH_BINARY | THRESH_OTSU`). Böylece sabit değeri elle ayarlama ihtiyacı azalabilir. Histogramın iki belirgin sınıfa ayrılmadığı veya fark görüntüsünün çoğunlukla boş olduğu sahnelerde eşik uygun olmayabilir ve kareler arasında değişebilir. Bu nedenle otomatik eşik, tespit doğruluğu garantisi değildir.
 
-Arayüz kullanılan yöntemi ve son işlenen kare için uygulanan eşik değerini gösterir. İlk kare yalnızca referans olduğundan henüz fark/otomatik eşik hesaplanmaz. Deney CSV'si `threshold_method` ve `threshold_used` alanlarını içerir; `threshold` alanı sabit ayar kontrol değeridir. Otsu modunda bu kontrol değeri işlemde kullanılmaz. Her iki yöntem için performans sonucu, gerçek deney kaydı yapılana kadar boş bırakılmıştır.
+Arayüz kullanılan yöntemi ve son işlenen kare için uygulanan eşik değerini gösterir. İlk kare yalnızca referans olduğundan henüz fark/otomatik eşik hesaplanmaz. Deney CSV'si `threshold_method` ve `threshold_used` alanlarını içerir; `threshold` alanı sabit ayar kontrol değeridir. Otsu modunda bu kontrol değeri işlemde kullanılmaz.
+
+## 10. Güvenlik kamerası prototipinin kapsamı
+
+Canlı web arayüzü hareket başlangıçlarını yerel olay listesine ekler; kullanıcı izin verirse tarayıcı bildirimi gösterir. Tespit edilmiş kare indirilebilir, canlı akış WebM olarak tarayıcıda elle kaydedilebilir. Hareket bölgelerine verilen kısa süreli numaralar nesne kimliği/kişiyi tanıma değildir. Sistem uzaktan izleme, hesap doğrulama veya profesyonel alarm altyapısı sunmaz; yerel demo olarak kullanılmalıdır.

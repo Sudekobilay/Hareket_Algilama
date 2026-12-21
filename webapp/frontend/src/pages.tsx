@@ -5,7 +5,7 @@ import {
   ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  AlertCircle, ArrowDownToLine, ArrowUpRight, BarChart3, Camera, Check,
+  Activity, AlertCircle, ArrowDownToLine, ArrowUpRight, BarChart3, Bell, Camera, Check,
   CheckCircle2, ChevronDown, CircleHelp, Clock3, Download, ExternalLink,
   FileVideo2, Filter, Gauge, Image as ImageIcon, LoaderCircle, Play,
   RotateCcw, ScanLine, Search, ShieldCheck, SlidersHorizontal, Square,
@@ -23,7 +23,24 @@ const FIXED = "#2f6fdb";
 const OTSU = "#00a6a6";
 const GRAPHITE = "#26364a";
 const terminal = new Set(["completed", "failed", "cancelled"]);
-const finalNames = ["office", "winterStreet", "streetCornerAtNight", "fountain02", "turnpike_0_5fps", "backdoor"];
+const finalNames = ["office", "winterStreet", "streetCornerAtNight", "fountain02", "turnpike_0_5fps", "backdoor", "highway"];
+const DEFAULT_DETECTION_CONFIG: DetectionConfig = { threshold_method: "Sabit Threshold", threshold: 25, blur_kernel: 21, min_area: 600 };
+
+function loadDetectionConfig(): DetectionConfig {
+  try {
+    const parsed = JSON.parse(localStorage.getItem("sudenaz-detection-config") ?? "null") as Partial<DetectionConfig> | null;
+    if (!parsed) return { ...DEFAULT_DETECTION_CONFIG };
+    const allowedKernels = [1, 3, 5, 7, 9, 11, 15, 21, 25, 31, 51];
+    return {
+      threshold_method: parsed.threshold_method === "Otsu Threshold" ? "Otsu Threshold" : "Sabit Threshold",
+      threshold: Number.isFinite(Number(parsed.threshold)) ? Math.min(255, Math.max(0, Number(parsed.threshold))) : DEFAULT_DETECTION_CONFIG.threshold,
+      blur_kernel: allowedKernels.includes(Number(parsed.blur_kernel)) ? Number(parsed.blur_kernel) : DEFAULT_DETECTION_CONFIG.blur_kernel,
+      min_area: Number.isFinite(Number(parsed.min_area)) ? Math.min(10000, Math.max(0, Number(parsed.min_area))) : DEFAULT_DETECTION_CONFIG.min_area,
+    };
+  } catch {
+    return { ...DEFAULT_DETECTION_CONFIG };
+  }
+}
 
 const number = (value: unknown): number | null => {
   if (value === null || value === undefined || value === "") return null;
@@ -172,8 +189,8 @@ export function OverviewPage() {
     {error && <ErrorBanner>{error}</ErrorBanner>}
     <section className="overview-hero">
       <div className="overview-copy">
-        <span className="overline">FRAME DIFFERENCING · SUDENAZ LAB</span>
-        <h2>Ardışık karelerden gerçek hareket sinyali üretin.</h2>
+        <span className="overline">SUDENAZ · GÖRÜNTÜ İŞLEME</span>
+        <h2>Hareket Algılayan Güvenlik Kamerası</h2>
         <p>Grayscale, Gaussian blur ve mutlak kare farkı üzerinden sabit veya Otsu eşikleme ile hareket bölgelerini ayrıştırın.</p>
         <div className="hero-actions"><a className="primary-action" href="/canli-kamera"><Camera size={16} /> Canlı kamera</a><a className="secondary-action" href="/performans"><BarChart3 size={16} /> Deneyleri incele</a></div>
       </div>
@@ -186,7 +203,7 @@ export function OverviewPage() {
       </div>
     </section>
     <div className="metric-ribbon">
-      <DataMetric label="Sabit macro F1" value={loading ? "—" : pct(fixedMacro?.f1)} detail="6 final sekans" icon={Gauge} />
+      <DataMetric label="Sabit macro F1" value={loading ? "—" : pct(fixedMacro?.f1)} detail={`${fixedRows.length} final sekans`} icon={Gauge} />
       <DataMetric label="Otsu macro F1" value={loading ? "—" : pct(otsuMacro?.f1)} detail="Aynı sekanslar" icon={Waves} tone="teal" />
       <DataMetric label="İşlenen kare" value={loading ? "—" : fmt(totalFrames, 0)} detail="Sabit sonuç kaydı" icon={FileVideo2} tone="graphite" />
       <DataMetric label="Final sekans" value={loading ? "—" : String(fixedRows.length)} detail="CDnet 2014" icon={ShieldCheck} tone="amber" />
@@ -219,7 +236,7 @@ export function OverviewPage() {
       </section>
     </div>
     <section className="work-panel sequence-strip">
-      <SectionHeading title="Final sekanslar" subtitle="Altı gerçek CDnet sekansı · sonuçlar salt okunur" tag="FINAL" />
+      <SectionHeading title="Final sekanslar" subtitle="Yedi CDnet sekansı · orijinal sonuçlar ve ek highway ölçümü" tag="FINAL" />
       <div className="sequence-cards">
         {fixedRows.map(row => {
           const otsu = otsuRows.find(item => item.sequence === row.sequence);
@@ -237,7 +254,19 @@ export function LivePage() {
   const socketRef = useRef<WebSocket | null>(null);
   const sessionRef = useRef<string | null>(null);
   const timerRef = useRef<number | null>(null);
-  const [config, setConfig] = useState<DetectionConfig>({ threshold_method: "Sabit Threshold", threshold: 25, blur_kernel: 21, min_area: 600 });
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<BlobPart[]>([]);
+  const motionActiveRef = useRef(false);
+  const [motionEvents, setMotionEvents] = useState<Array<{ id: string; at: string; detections: number; snapshot?: string }>>(() => {
+    try { return JSON.parse(localStorage.getItem("sudenaz-motion-events") ?? "[]"); }
+    catch { return []; }
+  });
+  const [notificationsEnabled, setNotificationsEnabled] = useState(() =>
+    typeof Notification !== "undefined" && Notification.permission === "granted",
+  );
+  const [recording, setRecording] = useState(false);
+  const [recordingUrl, setRecordingUrl] = useState("");
+  const [config, setConfig] = useState<DetectionConfig>(loadDetectionConfig);
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState("Kamera kapalı");
   const [error, setError] = useState("");
@@ -246,19 +275,45 @@ export function LivePage() {
   const stop = useCallback(async () => {
     if (timerRef.current !== null) window.clearInterval(timerRef.current);
     timerRef.current = null;
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    recorderRef.current = null;
     socketRef.current?.close(); socketRef.current = null;
     streamRef.current?.getTracks().forEach(track => track.stop()); streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
     const id = sessionRef.current; sessionRef.current = null;
+    motionActiveRef.current = false;
     setRunning(false); setFrame(null); setStatus("Kamera kapalı");
     if (id) try { await stopLiveSession(id); } catch { /* oturum zaten kapanmış olabilir */ }
   }, []);
 
+  useEffect(() => {
+    const active = (frame?.detections ?? 0) > 0;
+    if (active && !motionActiveRef.current && frame?.annotated) {
+      const event = {
+        id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+        at: new Date().toISOString(), detections: frame.detections ?? 0,
+        snapshot: frame.annotated,
+      };
+      setMotionEvents(previous => {
+        const next = [event, ...previous].slice(0, 12);
+        try { localStorage.setItem("sudenaz-motion-events", JSON.stringify(next.map(({ id, at, detections }) => ({ id, at, detections })))); }
+        catch { /* Keep metadata in memory if browser storage is unavailable. */ }
+        return next;
+      });
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        new Notification("Hareket algılandı", { body: `${event.detections} hareket bölgesi tespit edildi.` });
+      }
+    }
+    motionActiveRef.current = active;
+  }, [frame]);
+
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearInterval(timerRef.current);
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
     socketRef.current?.close(); streamRef.current?.getTracks().forEach(track => track.stop());
     if (sessionRef.current) void stopLiveSession(sessionRef.current).catch(() => undefined);
   }, []);
+  useEffect(() => () => { if (recordingUrl) URL.revokeObjectURL(recordingUrl); }, [recordingUrl]);
 
   const start = async () => {
     setError(""); setStatus("Kamera izni bekleniyor");
@@ -302,6 +357,40 @@ export function LivePage() {
     catch (err) { setError(err instanceof Error ? err.message : "Ayarlar uygulanamadı."); }
   };
 
+  const enableNotifications = async () => {
+    if (typeof Notification === "undefined") { setError("Bu tarayıcı bildirimleri desteklemiyor."); return; }
+    const permission = await Notification.requestPermission();
+    setNotificationsEnabled(permission === "granted");
+    if (permission !== "granted") setError("Hareket bildirimi için tarayıcı izni verilmedi.");
+  };
+
+  const startRecording = () => {
+    const stream = streamRef.current;
+    if (!stream) return;
+    if (typeof MediaRecorder === "undefined") { setError("Bu tarayıcı yerel video kaydını desteklemiyor."); return; }
+    const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+      .find(type => MediaRecorder.isTypeSupported(type));
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    recordingChunksRef.current = [];
+    recorder.ondataavailable = event => { if (event.data.size) recordingChunksRef.current.push(event.data); };
+    recorder.onstop = () => {
+      const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType || "video/webm" });
+      recordingChunksRef.current = [];
+      if (blob.size) {
+        setRecordingUrl(previous => { if (previous) URL.revokeObjectURL(previous); return URL.createObjectURL(blob); });
+      }
+      setRecording(false);
+    };
+    recorder.start(500);
+    recorderRef.current = recorder;
+    setRecording(true);
+  };
+
+  const stopRecording = () => {
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    recorderRef.current = null;
+  };
+
   return <div className="page-stack">
     {error && <ErrorBanner>{error}</ErrorBanner>}
     <section className="live-command">
@@ -316,8 +405,8 @@ export function LivePage() {
         <SectionHeading title="Görüntü çalışma alanı" subtitle="Orijinal, ön işleme, fark maskesi ve tespit sonucu" tag={running ? "CANLI" : "BEKLEME"} />
         <div className="camera-grid">
           <ImagePanel title="Orijinal" status={running ? "GERÇEK KAMERA" : "KAYNAK YOK"} className="camera-main">
-            {running ? <video ref={videoRef} className="video-preview" muted playsInline /> :
-              <div className="camera-empty"><Camera size={34} /><strong>Kamera bağlantısı bekleniyor</strong><span>Başlat düğmesi gerçek tarayıcı kamerasını ister.</span></div>}
+            <video ref={videoRef} className={`video-preview${running ? "" : " is-hidden"}`} muted playsInline />
+            {!running && <div className="camera-empty"><Camera size={34} /><strong>Kamera bağlantısı bekleniyor</strong><span>Başlat düğmesi gerçek tarayıcı kamerasını ister.</span></div>}
           </ImagePanel>
           <ImagePanel title="Grayscale / Blur" src={imageUrl(frame?.gray)} status="ÖN İŞLEME" />
           <ImagePanel title="Difference / Threshold" src={imageUrl(frame?.mask)} status="MASKE" />
@@ -325,10 +414,15 @@ export function LivePage() {
         </div>
       </section>
       <aside className="live-sidebar">
-        <section className="work-panel live-control-panel"><SectionHeading title="Algılama kontrolü" subtitle="Mevcut backend parametreleri" /><MethodControl config={config} onChange={setConfig} disabled={!running} /><button className="primary-action full" disabled={!running} onClick={() => void applyConfig()}><Check size={15} /> Ayarları uygula</button></section>
+        <section className="work-panel live-control-panel"><SectionHeading title="Algılama kontrolü" subtitle="Eşikler, bildirim ve yerel kayıt" /><MethodControl config={config} onChange={setConfig} disabled={!running} /><button className="primary-action full" disabled={!running} onClick={() => void applyConfig()}><Check size={15} /> Ayarları uygula</button><button className={recording ? "danger-action full" : "secondary-action full"} disabled={!running} onClick={() => recording ? stopRecording() : startRecording()}><Square size={14} />{recording ? "Kaydı bitir" : "Video kaydını başlat"}</button>{recordingUrl && <a className="recording-download" href={recordingUrl} download={`kamera-kaydi-${new Date().toISOString().replaceAll(":", "-")}.webm`}><Download size={14} /> Son kaydı indir</a>}</section>
         <section className="work-panel live-readout"><SectionHeading title="Anlık ölçüm" subtitle="Gerçek akış değerleri" /><div><span>FPS</span><strong>{frame?.fps ? fmt(frame.fps, 1) : "—"}</strong></div><div><span>İşlem</span><strong>{frame?.processing_ms ? `${fmt(frame.processing_ms, 2)} ms` : "—"}</strong></div><div><span>Bölge</span><strong>{frame ? fmt(frame.detections, 0) : "—"}</strong></div><div><span>Eşik</span><strong>{frame?.threshold_used === null || frame?.threshold_used === undefined ? "—" : fmt(frame.threshold_used, 1)}</strong></div></section>
       </aside>
     </div>
+    <section className="work-panel motion-event-panel">
+      <div className="motion-event-heading"><SectionHeading title="Hareket olay geçmişi" subtitle="Hareket başlangıçları bu tarayıcıda tutulur; harici servise gönderilmez." tag={`${motionEvents.length} OLAY`} /><button className="secondary-action" onClick={() => void enableNotifications()} disabled={notificationsEnabled}><Bell size={15} />{notificationsEnabled ? "Bildirimler açık" : "Bildirim izni ver"}</button></div>
+      {motionEvents.length ? <div className="motion-event-list">{motionEvents.map(event => <article key={event.id}><div><strong>{new Date(event.at).toLocaleString("tr-TR")}</strong><small>{event.detections} hareket bölgesi · olay başlangıcı</small></div>{event.snapshot ? <a className="secondary-action" href={imageUrl(event.snapshot)} download={`hareket-${event.id}.jpg`}><Download size={14} /> Anlık görüntüyü indir</a> : <span className="event-no-snapshot">Önceki oturum</span>}</article>)}</div> : <div className="empty-state compact"><Camera size={20} /><strong>Henüz hareket olayı yok</strong><span>Kamerayı başlatıp sahnede hareket oluşturun.</span></div>}
+      {motionEvents.length > 0 && <button className="text-action" onClick={() => { setMotionEvents([]); localStorage.removeItem("sudenaz-motion-events"); }}>Olay geçmişini temizle</button>}
+    </section>
     <canvas ref={canvasRef} className="hidden-canvas" />
   </div>;
 }
@@ -339,7 +433,7 @@ function JobPreview({ preview, mode }: { preview?: PreviewSet | null; mode: "vid
 }
 
 export function VideoPage() {
-  const [config, setConfig] = useState<DetectionConfig>({ threshold_method: "Sabit Threshold", threshold: 25, blur_kernel: 21, min_area: 600 });
+  const [config, setConfig] = useState<DetectionConfig>(loadDetectionConfig);
   const [file, setFile] = useState<File | null>(null);
   const [job, setJob] = useState<JobState | null>(null);
   const [preview, setPreview] = useState<PreviewSet | null>(null);
@@ -383,10 +477,7 @@ export function VideoPage() {
 }
 
 export function SettingsPage() {
-  const [config, setConfig] = useState<DetectionConfig>(() => {
-    try { return JSON.parse(localStorage.getItem("sudenaz-detection-config") ?? "") as DetectionConfig; }
-    catch { return { threshold_method: "Sabit Threshold", threshold: 25, blur_kernel: 21, min_area: 600 }; }
-  });
+  const [config, setConfig] = useState<DetectionConfig>(loadDetectionConfig);
   const [saved, setSaved] = useState(false);
   const save = () => { localStorage.setItem("sudenaz-detection-config", JSON.stringify(config)); setSaved(true); };
   const reset = () => setConfig({ threshold_method: "Sabit Threshold", threshold: 25, blur_kernel: 21, min_area: 600 });
@@ -406,7 +497,7 @@ export function SettingsPage() {
 }
 
 export function ExperimentsPage() {
-  const [config, setConfig] = useState<DetectionConfig>({ threshold_method: "Sabit Threshold", threshold: 25, blur_kernel: 21, min_area: 600 });
+  const [config, setConfig] = useState<DetectionConfig>(loadDetectionConfig);
   const [sequences, setSequences] = useState<SequenceInfo[]>([]);
   const [selected, setSelected] = useState<string[]>(finalNames);
   const [methods, setMethods] = useState<string[]>(["Sabit Threshold", "Otsu Threshold"]);
@@ -441,14 +532,14 @@ export function ExperimentsPage() {
     {error && <ErrorBanner>{error}</ErrorBanner>}
     <div className="experiment-workbench">
       <aside className="experiment-controls">
-        <section className="work-panel sequence-panel"><SectionHeading title="Final sekanslar" subtitle="Highway final listede gösterilmez." tag={`${selected.length}/6`} /><div className="sequence-list">{loading ? <div className="loading-inline"><LoaderCircle className="spin" size={16} /> Sekanslar yükleniyor</div> : sequences.map(sequence => <label key={sequence.name} className={`sequence-row${selected.includes(sequence.name) ? " selected" : ""}`}><input type="checkbox" checked={selected.includes(sequence.name)} disabled={!sequence.available || busy} onChange={() => setSelected(current => current.includes(sequence.name) ? current.filter(x => x !== sequence.name) : [...current, sequence.name])} /><span><strong>{sequence.name}</strong><small>{sequence.available ? `${fmt(sequence.input_frames, 0)} giriş · ROI ${sequence.temporal_roi?.join("–")}` : "Veri bulunamadı"}</small></span><em>{sequence.available ? "HAZIR" : "YOK"}</em></label>)}</div><div className="sequence-actions"><button onClick={() => setSelected(sequences.filter(s => s.available).map(s => s.name))}>Tümünü seç</button><button onClick={() => setSelected([])}>Temizle</button></div></section>
+        <section className="work-panel sequence-panel"><SectionHeading title="Final sekanslar" subtitle="Yedi CDnet sekansı; highway da sonuçlara eklendi." tag={`${selected.length}/7`} /><div className="sequence-list">{loading ? <div className="loading-inline"><LoaderCircle className="spin" size={16} /> Sekanslar yükleniyor</div> : sequences.map(sequence => <label key={sequence.name} className={`sequence-row${selected.includes(sequence.name) ? " selected" : ""}`}><input type="checkbox" checked={selected.includes(sequence.name)} disabled={!sequence.available || busy} onChange={() => setSelected(current => current.includes(sequence.name) ? current.filter(x => x !== sequence.name) : [...current, sequence.name])} /><span><strong>{sequence.name}</strong><small>{sequence.available ? `${fmt(sequence.input_frames, 0)} giriş · ROI ${sequence.temporal_roi?.join("–")}` : "Veri bulunamadı"}</small></span><em>{sequence.available ? "HAZIR" : "YOK"}</em></label>)}</div><div className="sequence-actions"><button onClick={() => setSelected(sequences.filter(s => s.available).map(s => s.name))}>Tümünü seç</button><button onClick={() => setSelected([])}>Temizle</button></div></section>
         <section className="work-panel method-panel"><SectionHeading title="Yöntemler" subtitle="Aynı karelerde karşılaştır." /><div className="method-toggle">{["Sabit Threshold", "Otsu Threshold"].map(method => <label key={method}><input type="checkbox" checked={methods.includes(method)} disabled={busy} onChange={() => setMethods(current => current.includes(method) ? current.filter(x => x !== method) : [...current, method])} /><span><strong>{method}</strong><small>{method === "Sabit Threshold" ? "Kullanıcı eşik değeri" : "Histogramdan otomatik eşik"}</small></span></label>)}</div></section>
         <section className="work-panel experiment-config"><SectionHeading title="Deney parametreleri" subtitle="İki yöntem için ortak ayar" /><MethodControl config={config} onChange={setConfig} disabled={busy} /><button className="primary-action full" disabled={!selected.length || !methods.length || busy} onClick={() => void start()}><Play size={15} /> Deneyi başlat</button></section>
       </aside>
       <div className="experiment-output">
         {job && <JobProgress job={job} onCancel={() => void cancelJob(job.id)} />}
         <section className="work-panel experiment-preview"><SectionHeading title="Kare karşılaştırması" subtitle="Orijinal, Ground Truth ve tahmin" /><JobPreview preview={preview} mode="cdnet" /></section>
-        {job?.status === "completed" && job.results?.length ? <section className="work-panel experiment-results"><SectionHeading title="Bu çalışmanın sonuçları" subtitle="Yeni web deneyi · mevcut final CSV'den ayrı" tag="TAMAMLANDI" /><div className="table-scroll"><table><thead><tr><th>Sekans</th><th>Yöntem</th><th>Precision</th><th>Recall</th><th>F1</th><th>IoU</th></tr></thead><tbody>{job.results.map((row, index) => <tr key={index}><td><strong>{row.sequence}</strong></td><td>{row.algorithm}</td><td>{pct(row.precision)}</td><td>{pct(row.recall)}</td><td>{pct(row.f1)}</td><td>{pct(row.iou)}</td></tr>)}</tbody></table></div></section> : null}
+        {job?.status === "completed" && job.results?.length ? <section className="work-panel experiment-results"><SectionHeading title="Bu çalışmanın sonuçları" subtitle="Bu deneyin ölçümleri · kayıtlı final CSV’den ayrı" tag="TAMAMLANDI" /><div className="experiment-results-intro"><span className="experiment-results-icon"><Activity size={16} /></span><p><strong>{job.results.length} sonuç satırı</strong><span>Yöntemlerin başarımı aynı sekans ve değerlendirme ölçütleriyle karşılaştırılır.</span></p></div><div className="table-scroll"><table className="experiment-results-table"><thead><tr><th>Sekans</th><th>Yöntem</th><th>Precision</th><th>Recall</th><th>F1</th><th>IoU</th></tr></thead><tbody>{job.results.map((row, index) => <tr key={index}><td><strong className="experiment-sequence-name">{row.sequence}</strong></td><td><span className={`method-token ${row.algorithm === "Otsu Threshold" ? "otsu" : "fixed"}`}>{row.algorithm === "Otsu Threshold" ? "Otsu Threshold" : "Sabit Threshold"}</span></td><td>{pct(row.precision)}</td><td>{pct(row.recall)}</td><td className="experiment-f1">{pct(row.f1)}</td><td>{pct(row.iou)}</td></tr>)}</tbody></table></div><div className="experiment-metric-note"><strong>Metrikler:</strong> Precision doğru pozitif tahminleri, Recall yakalanan gerçek hareketi, F1 ikisinin dengesini, IoU ise tahmin ve Ground Truth alanlarının örtüşmesini gösterir.</div></section> : null}
       </div>
     </div>
   </div>;
@@ -547,7 +638,7 @@ export function MethodologyPage() {
   return <div className="page-stack">
     <section className="methodology-hero"><div><span className="overline">GERÇEK UYGULAMA AKIŞI</span><h2>Ardışık kare farkı ile hareket algılama</h2><p>İlk kare referans tutulur. Sonraki karelerde güncel ve önceki bulanık gri görüntü arasındaki mutlak fark hesaplanır.</p></div><div className="method-stamp"><ScanLine size={22} /><span>FRAME<br />DIFFERENCING</span></div></section>
     <section className="work-panel pipeline-workspace"><SectionHeading title="İşlem hattı" subtitle="Mevcut frame_differencing.py davranışı" /><div className="pipeline-line">{steps.map(([id, title, text]) => <article key={id}><span>{id}</span><strong>{title}</strong><p>{text}</p></article>)}</div></section>
-    <div className="method-comparison"><section className="work-panel"><div className="method-icon fixed"><Target size={20} /></div><h3>Sabit Threshold</h3><p>0–255 aralığında kullanıcı eşik değerini doğrudan uygular. Aynı sahnede tekrar üretilebilir ve açıklanabilir bir temel yöntemdir.</p><div className="formula">{"M(x,y) = D(x,y) > T ? 255 : 0"}</div></section><section className="work-panel"><div className="method-icon otsu"><Waves size={20} /></div><h3>Otsu Threshold</h3><p>Fark görüntüsünün histogramından kare başına otomatik eşik seçer. Histogram iki sınıfa ayrışmıyorsa sonuç güvenilir olmayabilir.</p><div className="formula">T = arg max σ²B(k)</div></section><section className="work-panel"><div className="method-icon graphite"><Clock3 size={20} /></div><h3>İlk kare davranışı</h3><p>İlk kare referans olarak tutulur; fark ve hareket maskesi üretmez. İkinci kareden itibaren ardışık fark hesaplanır.</p><div className="formula">G₁ → referans · G₂ → absdiff</div></section></div>
+    <div className="method-comparison"><section className="work-panel"><div className="method-icon fixed"><Target size={20} /></div><h3>Sabit Threshold</h3><p>0–255 aralığında kullanıcı eşik değerini doğrudan uygular. Aynı sahnede tekrar üretilebilir ve açıklanabilir bir temel yöntemdir.</p><div className="formula">{"M(x,y) = D(x,y) > T ? 255 : 0"}</div></section><section className="work-panel"><div className="method-icon otsu"><Waves size={20} /></div><h3>Otsu Threshold</h3><p>Fark görüntüsünün histogramından kare başına otomatik eşik seçer. Histogram iki sınıfa ayrışmıyorsa sonuç güvenilir olmayabilir.</p><div className="formula">T = arg max σ²B(k)</div></section><section className="work-panel"><div className="method-icon graphite"><Clock3 size={20} /></div><h3>İlk kare davranışı</h3><p>İlk kare referans olarak tutulur; fark ve hareket maskesi üretmez. İkinci kareden itibaren ardışık fark hesaplanır.</p><div className="formula">Gâ‚ → referans · G₂ → absdiff</div></section></div>
   </div>;
 }
 
@@ -564,3 +655,4 @@ export function SourcesPage() {
     <section className="work-panel source-grid">{sources.map(([title, description, url, type]) => <a key={title} href={url} target="_blank" rel="noreferrer"><span>{type}</span><div><strong>{title}</strong><p>{description}</p></div><ExternalLink size={17} /></a>)}</section>
   </div>;
 }
+

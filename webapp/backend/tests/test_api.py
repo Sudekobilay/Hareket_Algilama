@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import base64
 import csv
+import sys
 import time
 from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 from app import main
 
@@ -48,10 +54,18 @@ def test_health_config_and_validation():
         assert client.get("/api/health").json()["status"] == "ok"
         config = client.get("/api/config").json()
         assert config["algorithm"] == "Frame Differencing"
-        assert client.post("/api/experiments", json={"sequences": ["highway"]}).status_code == 422
+        assert client.post("/api/experiments", json={"sequences": ["unknown-sequence"]}).status_code == 422
         assert client.post("/api/experiments", json={
             "sequences": ["office"], "config": {"blur_kernel": 4},
         }).status_code == 422
+
+
+def test_near_black_video_frame_is_recognized_as_empty_preview():
+    assert main._is_near_black_frame(np.zeros((48, 64, 3), dtype=np.uint8))
+    assert not main._is_near_black_frame(np.full((48, 64, 3), 16, dtype=np.uint8))
+    assert main._should_update_video_preview(True, False)
+    assert main._should_update_video_preview(False, True)
+    assert not main._should_update_video_preview(True, True)
 
 
 def test_live_websocket_processes_frames_and_reports_threshold():
@@ -132,3 +146,29 @@ def test_cdnet_experiment_previews_and_writes_only_web_csv(tmp_path: Path, monke
     assert [row["sequence"] for row in rows] == [
         "office", "office", "MACRO_AVERAGE", "MACRO_AVERAGE",
     ]
+
+
+def test_results_merge_highway_supplement_and_recalculate_macro(tmp_path: Path, monkeypatch):
+    fields = ["sequence", "algorithm", "precision", "recall", "f1", "iou", "fpr", "fnr", "pwc_percent", "fpr_s"]
+    original = tmp_path / "final.csv"
+    supplement = tmp_path / "highway.csv"
+    with original.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        for sequence, f1 in (("office", 0.2), ("backdoor", 0.4)):
+            writer.writerow({"sequence": sequence, "algorithm": "Sabit Threshold", "f1": f1, "precision": 0.5, "recall": 0.3, "iou": 0.2, "fpr": 0.1, "fnr": 0.7, "pwc_percent": 4})
+    with supplement.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        writer.writerow({"sequence": "highway", "algorithm": "Sabit Threshold", "f1": 0.6, "precision": 0.7, "recall": 0.5, "iou": 0.4, "fpr": 0.05, "fnr": 0.5, "pwc_percent": 3})
+    monkeypatch.setattr(main, "FINAL_RESULTS_CSV", original)
+    monkeypatch.setattr(main, "SUPPLEMENT_RESULTS_CSV", supplement)
+    monkeypatch.setattr(main, "WEB_CDNET_CSV", tmp_path / "web.csv")
+    monkeypatch.setattr(main, "LIVE_RESULTS_CSV", tmp_path / "live.csv")
+
+    payload = main.get_results()
+    rows = payload["final_results"]
+    assert [row["sequence"] for row in rows if row["sequence"] != "MACRO_AVERAGE"] == ["office", "backdoor", "highway"]
+    macro = next(row for row in rows if row["sequence"] == "MACRO_AVERAGE")
+    assert float(macro["f1"]) == pytest.approx(0.4)
+    assert payload["sources"]["supplemental_results"] == "highway.csv"

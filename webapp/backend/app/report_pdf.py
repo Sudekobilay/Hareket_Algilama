@@ -88,7 +88,12 @@ def _office_example(cdnet_root: Path) -> tuple[np.ndarray, np.ndarray, np.ndarra
     return frame, gt, fixed_mask, otsu_mask
 
 
-def build_report_pdf(project_root: Path, final_csv: Path, cdnet_root: Path) -> bytes:
+def build_report_pdf(
+    project_root: Path,
+    final_csv: Path,
+    cdnet_root: Path,
+    supplemental_csv: Path | None = None,
+) -> bytes:
     regular, bold = _font()
     styles = getSampleStyleSheet()
     body = ParagraphStyle(
@@ -111,7 +116,7 @@ def build_report_pdf(project_root: Path, final_csv: Path, cdnet_root: Path) -> b
     doc = BaseDocTemplate(
         output, pagesize=A4, rightMargin=16 * mm, leftMargin=16 * mm,
         topMargin=16 * mm, bottomMargin=16 * mm,
-        title="Sudenaz - Frame Differencing ile Hareket Algilama",
+        title="Hareket Algilayan Guvenlik Kamerasi",
     )
     column_width = 85 * mm
     column_gap = 8 * mm
@@ -126,7 +131,7 @@ def build_report_pdf(project_root: Path, final_csv: Path, cdnet_root: Path) -> b
         canvas.saveState()
         canvas.setFont(regular, 7)
         canvas.setFillColor(colors.HexColor("#64748b"))
-        canvas.drawString(16 * mm, 8 * mm, "Sudenaz | Frame Differencing")
+        canvas.drawString(16 * mm, 8 * mm, "Hareket Algilayan Guvenlik Kamerasi | Sudenaz")
         canvas.drawRightString(194 * mm, 8 * mm, str(canvas.getPageNumber()))
         canvas.restoreState()
 
@@ -134,9 +139,9 @@ def build_report_pdf(project_root: Path, final_csv: Path, cdnet_root: Path) -> b
         id="ieee-two-column", frames=[left_frame, right_frame], onPage=on_page,
     )])
     story: list = [
-        Paragraph("FRAME DIFFERENCING İLE HAREKET ALGILAMA", title_style),
+        Paragraph("HAREKET ALGILAYAN GÜVENLİK KAMERASI", title_style),
         Spacer(1, 4 * mm),
-        Paragraph("Sudenaz — Görüntü İşleme Dersi Akademik Raporu", ParagraphStyle(
+        Paragraph("Frame Differencing ile gerçek zamanlı hareket algılama · Sudenaz", ParagraphStyle(
             "sub", parent=body, fontName=bold, fontSize=11, alignment=TA_CENTER,
         )),
         Spacer(1, 7 * mm),
@@ -175,8 +180,8 @@ def build_report_pdf(project_root: Path, final_csv: Path, cdnet_root: Path) -> b
         ),
         Paragraph("IV. DENEYSEL DÜZENEK", heading_style),
         Paragraph(
-            "CDnet2014/Sudenaz veri klasöründeki altı final sekans kullanılır: office, "
-            "winterStreet, streetCornerAtNight, fountain02, turnpike_0_5fps ve backdoor. "
+            "CDnet2014/Sudenaz veri klasöründeki yedi final sekans kullanılır: office, "
+            "winterStreet, streetCornerAtNight, fountain02, turnpike_0_5fps, backdoor ve highway. "
             "Kareler sayısal kimlikle eşleştirilir; temporalROI, ROI.bmp ve GT etiketi "
             "kuralları mevcut cdnet_evaluator.py içinde uygulanır.",
             body,
@@ -185,6 +190,8 @@ def build_report_pdf(project_root: Path, final_csv: Path, cdnet_root: Path) -> b
     ]
 
     rows = _read_rows(final_csv)
+    if supplemental_csv is not None:
+        rows.extend(_read_rows(supplemental_csv))
     fixed = _metrics(rows, "Sabit Threshold")
     otsu = _metrics(rows, "Otsu Threshold")
     table_data = [["Sekans", "Sabit F1", "Otsu F1"]]

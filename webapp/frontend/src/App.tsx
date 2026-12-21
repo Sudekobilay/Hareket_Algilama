@@ -27,7 +27,7 @@ const navigation = [
 ];
 
 const titles: Record<string, { title: string; subtitle: string }> = {
-  "/": { title: "Çalışma Alanı", subtitle: "Sudenaz hareket algılama sistemi ve gerçek deney özeti." },
+  "/": { title: "Çalışma Alanı", subtitle: "Hareket Algılayan Güvenlik Kamerası · gerçek zamanlı algılama ve deney özeti." },
   "/canli-kamera": { title: "Canlı Kamera", subtitle: "Tarayıcı kamerasını gerçek Frame Differencing hattına bağlayın." },
   "/video-analizi": { title: "Video Analizi", subtitle: "Videoyu kare atlamadan sıralı olarak işleyin." },
   "/algilama-ayarlari": { title: "Algılama Ayarları", subtitle: "Threshold, blur ve kontur alanı parametrelerini yönetin." },
@@ -53,7 +53,7 @@ function Shell() {
   const page = titles[location.pathname] ?? titles["/"];
   return <div className="app-shell">
     <aside className="tool-rail">
-      <NavLink to="/" className="rail-brand" aria-label="Sudenaz çalışma alanı"><ScanLine size={24} /></NavLink>
+      <NavLink to="/" className="rail-brand" aria-label="Hareket Algılayan Güvenlik Kamerası"><ScanLine size={24} /></NavLink>
       <nav aria-label="Ana menü">
         {navigation.map(({ to, label, icon: Icon, end }) => <NavLink
           key={to} to={to} end={end} title={label}
@@ -64,7 +64,7 @@ function Shell() {
     </aside>
     <main className="workspace">
       <header className="work-header">
-        <div className="project-identity"><span>SUDENAZ / COMPUTER VISION</span><strong>Motion Analysis Workspace</strong></div>
+        <div className="project-identity"><span>SUDENAZ / GÖRÜNTÜ İŞLEME</span><strong>Hareket Algılayan Güvenlik Kamerası</strong></div>
         <div className="header-context"><div className={`service-indicator ${service}`}><span /><b>{service === "checking" ? "Kontrol ediliyor" : service === "online" ? "Backend bağlı" : "Backend çevrimdışı"}</b></div><div className="header-separator" /><div className="header-method"><Activity size={15} /><span>Aktif yöntem</span><strong>Frame Differencing</strong></div></div>
       </header>
       <div className="workspace-content">

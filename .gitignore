@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv312/
 venv/
 
 # Frontend dependencies and build output
@@ -19,3 +20,5 @@ webapp/backend/storage/*.tmp
 .env
 .env.*
 !.env.example
+.pytest-tmp/
+webapp/backend/storage/cdnet_web_results.csv
