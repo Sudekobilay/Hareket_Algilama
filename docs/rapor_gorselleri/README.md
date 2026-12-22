@@ -20,6 +20,7 @@ Dosya adlarındaki sıra numaraları önerilen rapor sırasını gösterir.
 | `13_kod_maske_kontur_alan_filtresi_ornegi.png` | Maske, kontur ve alan filtresi kodu biçimlendirilmiş görseli |
 | `15_cdnet_sonuclar_tablosu.png` | CDnet web deneyi sonuç tablosu (seçili sekanslar) |
 | `16_performans_grafikleri.png` | Final CSV performans grafikleri |
+| `17_cdnet_yedi_sekans_temsel_kareler.png` | CDnet 2014: the seven project sequences and representative input frames; dataset overview only, not predictions or metrics |
 
 ## Kullanım notları
 
